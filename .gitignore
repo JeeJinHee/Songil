@@ -26,3 +26,12 @@ data/raw/
 *.pth
 *.onnx
 *.ckpt
+
+# 앱 서명 키와 서명 설정
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties
+key.properties
+signing.properties
