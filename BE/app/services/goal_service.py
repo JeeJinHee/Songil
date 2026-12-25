@@ -3,9 +3,10 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import OrderGoal, OrderSession
+from app.core.errors import Conflict, NotFound
+from app.models import OrderGoal
 from app.models.goal import GoalStatus
-from app.models.session import ENDED_STATUSES, CurrentStep, utcnow
+from app.models.session import CurrentStep, utcnow
 from app.schemas.goal import (
     Goal,
     GoalConfirmAction,
@@ -15,26 +16,21 @@ from app.schemas.goal import (
     GoalResultStatus,
 )
 from app.services.goal_parser import parse_goal
-from app.services.session_service import SessionAlreadyEnded, get_session, log_event
+from app.services.session_service import get_active_session, get_session, log_event
 
 
-class GoalNotFound(Exception):
-    pass
+class GoalNotFound(NotFound):
+    message = "저장된 목표가 없습니다."
 
 
-class GoalAlreadyConfirmed(Exception):
-    pass
+class GoalAlreadyConfirmed(Conflict):
+    code = "GOAL_ALREADY_CONFIRMED"
+    message = "이미 확정된 목표가 있습니다."
 
 
-class GoalNotReady(Exception):
-    pass
-
-
-def _get_active_session(db: Session, session_id: uuid.UUID) -> OrderSession:
-    order_session = get_session(db, session_id)
-    if order_session.status in ENDED_STATUSES:
-        raise SessionAlreadyEnded
-    return order_session
+class GoalNotReady(Conflict):
+    code = "GOAL_NOT_READY"
+    message = "확정할 목표가 없습니다."
 
 
 def _find_goal(db: Session, session_id: uuid.UUID) -> OrderGoal | None:
@@ -47,7 +43,7 @@ def _confirm_message(goal: Goal) -> str:
 
 
 def create_goal(db: Session, session_id: uuid.UUID, text: str) -> GoalCreateResponse:
-    _get_active_session(db, session_id)
+    get_active_session(db, session_id)
     order_goal = _find_goal(db, session_id)
     if order_goal is not None and order_goal.status == GoalStatus.CONFIRMED:
         raise GoalAlreadyConfirmed
@@ -80,10 +76,12 @@ def create_goal(db: Session, session_id: uuid.UUID, text: str) -> GoalCreateResp
 
 
 def confirm_goal(db: Session, session_id: uuid.UUID, action: GoalConfirmAction) -> GoalConfirmResponse:
-    order_session = _get_active_session(db, session_id)
+    order_session = get_active_session(db, session_id)
     order_goal = _find_goal(db, session_id)
 
     if action == GoalConfirmAction.CONFIRM:
+        if order_goal is not None and order_goal.status == GoalStatus.CONFIRMED:
+            raise GoalAlreadyConfirmed
         if order_goal is None or order_goal.status != GoalStatus.NEED_CONFIRM:
             raise GoalNotReady
         order_goal.status = GoalStatus.CONFIRMED

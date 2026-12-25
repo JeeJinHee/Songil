@@ -50,7 +50,9 @@ def test_end_session_twice_conflict(client):
     created = create_session(client)
     url = f"/api/sessions/{created['sessionId']}/end"
     client.post(url, json={"endReason": "ERROR"})
-    assert client.post(url, json={"endReason": "ERROR"}).status_code == 409
+    response = client.post(url, json={"endReason": "ERROR"})
+    assert response.status_code == 409
+    assert response.json()["code"] == "SESSION_ENDED"
 
 def test_end_session_invalid_reason(client):
     created = create_session(client)

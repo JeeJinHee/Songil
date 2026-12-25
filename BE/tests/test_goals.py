@@ -50,12 +50,16 @@ def test_create_goal_after_confirm_conflict(client):
     url = goal_url(client)
     client.post(url, json={"text": "아메리카노"})
     client.post(f"{url}/confirm", json={"action": "CONFIRM"})
-    assert client.post(url, json={"text": "카페라떼"}).status_code == 409
+    response = client.post(url, json={"text": "카페라떼"})
+    assert response.status_code == 409
+    assert response.json()["code"] == "GOAL_ALREADY_CONFIRMED"
 
 
 def test_confirm_without_goal_conflict(client):
     url = goal_url(client)
-    assert client.post(f"{url}/confirm", json={"action": "CONFIRM"}).status_code == 409
+    response = client.post(f"{url}/confirm", json={"action": "CONFIRM"})
+    assert response.status_code == 409
+    assert response.json()["code"] == "GOAL_NOT_READY"
 
 
 def test_retry_clears_goal(client):
@@ -90,7 +94,9 @@ def test_goal_session_not_found(client):
 def test_goal_after_session_ended_conflict(client):
     url = goal_url(client)
     client.post(url.removesuffix("/goal") + "/end", json={"endReason": "USER_CANCELLED"})
-    assert client.post(url, json={"text": "아메리카노"}).status_code == 409
+    response = client.post(url, json={"text": "아메리카노"})
+    assert response.status_code == 409
+    assert response.json()["code"] == "SESSION_ENDED"
 
 # 온도를 붙여 말해도 온도와 메뉴를 나눔
 def test_temperature_attached(client):
@@ -99,3 +105,12 @@ def test_temperature_attached(client):
         body = client.post(url, json={"text": text}).json()
         assert body["goal"]["menu"] == "아메리카노"
         assert body["goal"]["options"] == {"온도": temp}
+
+# 이미 확정한 목표를 또 확정
+def test_confirm_twice_conflict(client):
+    url = goal_url(client)
+    client.post(url, json={"text": "아메리카노"})
+    client.post(f"{url}/confirm", json={"action": "CONFIRM"})
+    response = client.post(f"{url}/confirm", json={"action": "CONFIRM"})
+    assert response.status_code == 409
+    assert response.json()["code"] == "GOAL_ALREADY_CONFIRMED"
