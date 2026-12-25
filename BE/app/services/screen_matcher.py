@@ -12,19 +12,21 @@ def split_temperature(text: str) -> tuple[str | None, str]:
     name = normalize(text)
     for mark in ICE_MARKS:
         if name.startswith(mark):
-            return "아이스", name[len(mark):]
+            return "ICE", name[len(mark):]
     for mark in HOT_MARKS:
         if name.startswith(mark):
-            return "따뜻한", name[len(mark):]
+            return "HOT", name[len(mark):]
     return None, name
 
 def temperature_of(value: str) -> str | None:
     value = normalize(value)
     if any(word in value for word in ICE_WORDS):
-        return "아이스"
+        return "ICE"
     if any(word in value for word in HOT_WORDS):
-        return "따뜻한"
+        return "HOT"
     return None
+
+TEMPERATURE_NAMES = {"ICE": "아이스", "HOT": "따뜻한"}
 
 SPOKEN_MARKS = {
     "(아이스)": "아이스", "(아)": "아이스", "(ICE)": "아이스",

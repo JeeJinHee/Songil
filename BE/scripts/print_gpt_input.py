@@ -19,14 +19,13 @@ SCREEN = {
 
 # (번호, 목표 메뉴, 온도, 정답)
 CASES = [
-    (1, "아메리카노", "아이스", "4 COFFEE"),
+    (1, "아메리카노", "ICE", "4 COFFEE"),
     (2, "녹차라떼", None, "5 NON COFFEE"),
     (3, "스팸김밥", None, "7 다음 ▶"),
 ]
 
 request = NextTargetRequest(**SCREEN)
 for no, menu, temp, answer in CASES:
-    options = {"온도": temp} if temp else {}
     print(f"===== 예시 {no} =====")
-    print(to_chat_text(build_gpt_input(menu, options, request)))
+    print(to_chat_text(build_gpt_input(menu, temp, request)))
     print()

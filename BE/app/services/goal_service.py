@@ -4,18 +4,19 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import Conflict, NotFound
-from app.models import OrderGoal
+from app.models import OrderGoal, OrderItem
 from app.models.goal import GoalStatus
 from app.models.session import CurrentStep, utcnow
 from app.schemas.goal import (
-    Goal,
     GoalConfirmAction,
     GoalConfirmResponse,
     GoalCreateResponse,
     GoalResponse,
     GoalResultStatus,
+    Item,
 )
-from app.services.goal_parser import parse_goal
+from app.services.goal_parser import parse_order
+from app.services.screen_matcher import TEMPERATURE_NAMES
 from app.services.session_service import get_active_session, get_session, log_event
 
 
@@ -37,9 +38,12 @@ def _find_goal(db: Session, session_id: uuid.UUID) -> OrderGoal | None:
     return db.scalar(select(OrderGoal).where(OrderGoal.session_id == session_id))
 
 
-def _confirm_message(goal: Goal) -> str:
-    words = [*goal.options.values(), goal.menu, f"{goal.quantity}개"]
-    return f"{' '.join(words)} 맞나요?"
+def _confirm_message(items: list[Item]) -> str:
+    names = []
+    for item in items:
+        words = [TEMPERATURE_NAMES.get(item.temperature), item.menu, f"{item.quantity}개"]
+        names.append(" ".join(w for w in words if w))
+    return f"{', '.join(names)} 맞나요?"
 
 
 def create_goal(db: Session, session_id: uuid.UUID, text: str) -> GoalCreateResponse:
@@ -48,12 +52,12 @@ def create_goal(db: Session, session_id: uuid.UUID, text: str) -> GoalCreateResp
     if order_goal is not None and order_goal.status == GoalStatus.CONFIRMED:
         raise GoalAlreadyConfirmed
 
-    parsed = parse_goal(text)
-    if parsed is None:
+    items = parse_order(text)
+    if not items:
         log_event(db, session_id, "GOAL_NOT_UNDERSTOOD", {"text": text})
         db.commit()
         return GoalCreateResponse(
-            goal=None,
+            order_items=[],
             goal_status=GoalResultStatus.NOT_UNDERSTOOD,
             message="잘 알아듣지 못했어요. 메뉴를 다시 말씀해 주세요.",
         )
@@ -61,17 +65,15 @@ def create_goal(db: Session, session_id: uuid.UUID, text: str) -> GoalCreateResp
     if order_goal is None:
         order_goal = OrderGoal(session_id=session_id)
         db.add(order_goal)
-    order_goal.menu = parsed.menu
-    order_goal.options = parsed.options
-    order_goal.quantity = parsed.quantity
+    order_goal.items = [OrderItem(**item.model_dump()) for item in items]
     order_goal.status = GoalStatus.NEED_CONFIRM
 
-    log_event(db, session_id, "GOAL_PARSED", {"text": text, "goal": parsed.model_dump()})
+    log_event(db, session_id, "GOAL_PARSED", {"text": text, "orderItems": [item.model_dump() for item in items]})
     db.commit()
     return GoalCreateResponse(
-        goal=parsed,
+        order_items=items,
         goal_status=GoalResultStatus.NEED_CONFIRM,
-        message=_confirm_message(parsed),
+        message=_confirm_message(items),
     )
 
 
@@ -101,9 +103,7 @@ def confirm_goal(db: Session, session_id: uuid.UUID, action: GoalConfirmAction) 
         if order_goal is None:
             order_goal = OrderGoal(session_id=session_id)
             db.add(order_goal)
-        order_goal.menu = None
-        order_goal.options = {}
-        order_goal.quantity = 1
+        order_goal.items = []
         order_goal.status = GoalStatus.BROWSING
         order_session.current_step = CurrentStep.MENU_SELECT
         result = GoalResultStatus.BROWSING
@@ -122,6 +122,6 @@ def get_goal(db: Session, session_id: uuid.UUID) -> GoalResponse:
     if order_goal is None:
         raise GoalNotFound
     return GoalResponse(
-        goal=Goal.model_validate(order_goal),
+        order_items=order_goal.items,
         goal_status=GoalResultStatus(order_goal.status.value),
     )

@@ -1,4 +1,5 @@
 import enum
+from typing import Literal
 
 from pydantic import Field
 from app.models.session import CurrentStep
@@ -16,16 +17,17 @@ class GoalConfirmAction(str, enum.Enum):
     RETRY = "RETRY"
     BROWSE = "BROWSE"
 
-class Goal(CamelModel):
-    menu: str | None
-    options: dict[str, str]
-    quantity: int = Field(ge=1)
+class Item(CamelModel):
+    menu: str
+    temperature: Literal["ICE", "HOT"] | None = None
+    options: dict[str, str] = {}
+    quantity: int = Field(default=1, ge=1)
 
 class GoalCreateRequest(CamelModel):
     text: str = Field(min_length=1)
 
 class GoalCreateResponse(CamelModel):
-    goal: Goal | None
+    order_items: list[Item]
     goal_status: GoalResultStatus
     message: str
 
@@ -38,5 +40,5 @@ class GoalConfirmResponse(CamelModel):
     message: str
 
 class GoalResponse(CamelModel):
-    goal: Goal
+    order_items: list[Item]
     goal_status: GoalResultStatus

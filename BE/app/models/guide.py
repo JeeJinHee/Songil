@@ -19,6 +19,10 @@ class GuideStep(Base):
         Uuid, ForeignKey("sessions.id"), nullable=False, index=True
     )
 
+    order_item_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("order_items.id", ondelete="SET NULL"), nullable=True
+    )
+
     screen_seq: Mapped[int] = mapped_column(Integer)
     step: Mapped[CurrentStep] = mapped_column(
         Enum(CurrentStep, native_enum=False, length=30)
