@@ -100,18 +100,24 @@ def test_unknown_session(client):
 def test_goal_not_confirmed(client):
     session_id = client.post("/api/sessions").json()["sessionId"]
     url = f"/api/sessions/{session_id}/next-target"
-    assert client.post(url, json=screen(1, MENU)).status_code == 409
+    response = client.post(url, json=screen(1, MENU))
+    assert response.status_code == 409
+    assert response.json()["code"] == "GOAL_NOT_CONFIRMED"
 
 def test_stale_screen(client):
     url = confirmed_url(client)
     client.post(url, json=screen(5, MENU))
-    assert client.post(url, json=screen(3, MENU)).status_code == 409
+    response = client.post(url, json=screen(3, MENU))
+    assert response.status_code == 409
+    assert response.json()["code"] == "OUTDATED_SCREEN"
 
 def test_ended_session(client):
     url = confirmed_url(client)
     session_url = url.replace("/next-target", "")
     client.post(f"{session_url}/end", json={"endReason": "USER_CANCELLED"})
-    assert client.post(url, json=screen(1, MENU)).status_code == 409
+    response = client.post(url, json=screen(1, MENU))
+    assert response.status_code == 409
+    assert response.json()["code"] == "SESSION_ENDED"
 
 
 # 메뉴도 다음 ▶도 없으면 안 본 탭을 차례로 안내

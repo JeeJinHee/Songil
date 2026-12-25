@@ -3,24 +3,28 @@ import uuid
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
+from app.core.errors import Conflict
 from app.models import GuideStep
 from app.models.goal import GoalStatus
-from app.models.session import ENDED_STATUSES, CurrentStep
+from app.models.session import CurrentStep
 from app.schemas.guide import (Button, NextTargetRequest, NextTargetResponse, NextTargetResult, Target, SelectionResultResponse, SelectionResultRequest)
 from app.services.goal_service import _find_goal
-from app.services.session_service import SessionAlreadyEnded, get_session, log_event
+from app.services.session_service import get_active_session, log_event
 
 from app.services.screen_matcher import match_choice, normalize, split_temperature, temperature_of, group_name, is_required, spoken
 from app.models.guide import SelectionResult
 from app.services.menu_dict import category_of, pages_of
 
 # 예외처리
-class GoalNotConfirmed(Exception):
-    pass
-class StaleScreen(Exception):
-    pass
-class NoGuidedStep(Exception):
-    pass
+class GoalNotConfirmed(Conflict):
+    code = "GOAL_NOT_CONFIRMED"
+    message = "주문 목표가 아직 확정되지 않았습니다."
+class StaleScreen(Conflict):
+    code = "OUTDATED_SCREEN"
+    message = "이미 더 최신 화면을 처리했습니다."
+class NoGuidedStep(Conflict):
+    code = "TARGET_BUTTON_MISMATCH"
+    message = "안내한 버튼과 다릅니다."
 
 def _reply(order_session, request, result, message, choices=None) -> NextTargetResponse:
     return NextTargetResponse(
@@ -141,18 +145,35 @@ def _decide_on_main(db, order_session, goal, request) -> NextTargetResponse:
     return _reply(order_session, request, NextTargetResult.NOT_FOUND, "이 화면에서 메뉴를 못 찾았어요. 다른 카테고리 탭을 눌러주세요. ")
 
 
-# 메뉴를 고른 뒤에 이미 안내한 옵션 묶음들
-def _guided_groups(db, session_id) -> set[str]:
-    steps = db.scalars(
+# 이 세션에서 안내한 버튼들 (오래된 것부터)
+def _guide_steps(db, session_id) -> list[GuideStep]:
+    return db.scalars(
         select(GuideStep).where(GuideStep.session_id == session_id).order_by(GuideStep.id)
     ).all()
 
+# 다시 안내해야 하는 버튼인지 (안 눌린 버튼은 한 번만 더 안내)
+def _need_retry(step, before) -> bool:
+    if step.result == SelectionResult.UNCONFIRMED:
+        return not (
+            before
+            and before.result == SelectionResult.UNCONFIRMED
+            and before.target_text == step.target_text
+            and before.target_group == step.target_group
+        )
+    return step.result == SelectionResult.WRONG_SELECTION
+
+# 메뉴를 고른 뒤에 이미 안내한 옵션 묶음들
+def _guided_groups(db, session_id) -> set[str]:
     groups = set()
-    for s in steps:
+    before = None
+    for s in _guide_steps(db, session_id):
         if s.step == CurrentStep.MENU_SELECT:
             groups = set()
         elif s.step == CurrentStep.OPTION_SELECT and s.target_group:
-            groups.add(s.target_group)                     # 안내했던 묶음 이름
+            # (선택) 옵션은 다시 누르면 해제될 수 있음
+            if not is_required(s.target_group) or not _need_retry(s, before):
+                groups.add(s.target_group)                 # 안내했던 묶음 이름
+        before = s
     return groups
 
 # 옵션 팝업 판단
@@ -194,20 +215,20 @@ def _decide_on_popup(db, order_session, goal, request) -> NextTargetResponse:
     return _reply(order_session, request, NextTargetResult.NOT_FOUND, "선택완료 버튼을 못 찾았어요.")
 
 
+# 늦게 도착한 옛날 화면이면 무시하기
+def _check_screen(order_session, screen_seq):
+    last = order_session.last_screen_seq
+    if last is not None and screen_seq < last:
+        raise StaleScreen
+    order_session.last_screen_seq = screen_seq
+
 def decide_next_target(db: Session, session_id: uuid.UUID, request: NextTargetRequest) -> NextTargetResponse:
-    # 끝난 세션인지 확인
-    order_session = get_session(db, session_id)
-    if order_session.status in ENDED_STATUSES:
-        raise SessionAlreadyEnded
+    order_session = get_active_session(db, session_id)
     # 주문 목표가 확정되었는지 확인
     goal = _find_goal(db, session_id)
     if goal is None or goal.status != GoalStatus.CONFIRMED:
         raise GoalNotConfirmed
-    # 늦게 도착한 옛날 화면이면 부시하기
-    last = order_session.last_screen_seq
-    if last is not None and request.screen_seq < last:
-        raise StaleScreen
-    order_session.last_screen_seq = request.screen_seq
+    _check_screen(order_session, request.screen_seq)
 
     # 옵션 팝업/메인 화면 나눠서 판단하기
     if _is_option_popup(request.buttons):
@@ -237,6 +258,10 @@ def _judge(goal, step, request) -> SelectionResult:
             return SelectionResult.WRONG_SELECTION
         return SelectionResult.UNCONFIRMED
     
+    # 탭이나 다음 버튼을 안내했는데 옵션 팝업이 뜨면 메뉴를 잘못 누른 것
+    if step.step in (CurrentStep.CATEGORY_SELECT, CurrentStep.PAGE_NEXT) and _is_option_popup(request.buttons):
+        return SelectionResult.WRONG_SELECTION
+
     # 그 외 버튼: 화면이 바뀌면 성공
     if request.screen_changed:
         return SelectionResult.SUCCESS
@@ -245,19 +270,12 @@ def _judge(goal, step, request) -> SelectionResult:
 MESSAGES = {
     SelectionResult.SUCCESS: "{text}을(를) 눌렀어요.",
     SelectionResult.WRONG_SELECTION: "다른 버튼이 눌린 것 같아요. 화면을 다시 확인할게요.",
-    SelectionResult.UNCONFIRMED: "눌렸는지 확인하지 못했어요. 다음으로 넘어갈게요.",
+    SelectionResult.UNCONFIRMED: "눌렸는지 확인하지 못했어요. 화면을 다시 확인할게요.",
 }
 
 def check_selection_result(db: Session, session_id: uuid.UUID, request: SelectionResultRequest) -> SelectionResultResponse:
-    # 끝난 세션인지 확인
-    order_session = get_session(db, session_id)
-    if order_session.status in ENDED_STATUSES:
-        raise SessionAlreadyEnded
-    # 늦게 도착한 옛날 화면이면 무시하기
-    last = order_session.last_screen_seq
-    if last is not None and request.screen_seq < last:
-        raise StaleScreen
-    order_session.last_screen_seq = request.screen_seq
+    order_session = get_active_session(db, session_id)
+    _check_screen(order_session, request.screen_seq)
 
     # 안내한 버튼이 맞는지 확인
     step = _last_step(db, session_id)
@@ -283,14 +301,15 @@ def _tab_buttons(buttons) -> list[Button]:
 
 # 지금까지 안내한 탭들, 마지막 탭에서 다음 ▶를 몇 번 눌렀는지, 마지막 탭 이름
 def _browse_history(db, session_id) -> tuple[set[str], int, str | None]:
-    steps = db.scalars(
-        select(GuideStep).where(GuideStep.session_id == session_id).order_by(GuideStep.id)
-    ).all()
-
     tabs = set()
     pages = 0
     last_tab = None
-    for s in steps:
+    before = None
+    for s in _guide_steps(db, session_id):
+        retry = _need_retry(s, before)
+        before = s
+        if retry:
+            continue
         if s.step == CurrentStep.CATEGORY_SELECT:
             tabs.add(s.target_text)
             last_tab = s.target_text

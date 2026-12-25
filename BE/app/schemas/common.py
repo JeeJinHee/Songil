@@ -6,8 +6,6 @@ from pydantic.alias_generators import to_camel
 
 
 class CamelModel(BaseModel):
-    """JSON 필드는 camelCase, 파이썬 코드에서는 snake_case로 사용한다."""
-
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, from_attributes=True)
 
 

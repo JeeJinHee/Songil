@@ -12,7 +12,6 @@ from app.main import app
 
 @pytest.fixture
 def client():
-    """테스트마다 비어 있는 메모리 DB를 사용한다."""
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
