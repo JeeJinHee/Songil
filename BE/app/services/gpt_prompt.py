@@ -7,15 +7,15 @@ SYSTEM_PROMPT = """너는 키오스크 안내 도우미다. 사용자가 찾는 
 1. 메뉴가 다른 카테고리에 속하면 그 카테고리 탭(type="tab")을 고른다.
 2. 메뉴가 지금 카테고리에 속하는데 화면에 없으면 "다음" 버튼을 고른다.
 3. 둘 다 아니면 buttonId=null.
-- (아)=아이스, (핫)=따뜻한 음료
+- (아)=ICE, (핫)=HOT
 - bbox는 0~1 좌표 [x1, y1, x2, y2], y가 작을수록 위쪽 (탭은 보통 화면 위쪽에 있다)
 - 반드시 목록에 있는 buttonId만 사용한다
 - 답은 JSON 하나로만: {"buttonId": string 또는 null, "buttonText": string 또는 null, "reason": string}"""
 
 # GPT에 넘길 입력: 목표 메뉴·온도 + 화면 제목 + 버튼 목록
-def build_gpt_input(menu: str, options: dict, request: NextTargetRequest) -> dict:
+def build_gpt_input(menu: str, temperature: str | None, request: NextTargetRequest) -> dict:
     return {
-        "goal": {"menu": menu, "temperature": options.get("온도")},
+        "goal": {"menu": menu, "temperature": temperature},
         "title": request.title,
         "buttons": [
             {"buttonId": b.button_id, "text": b.text, "type": b.type, "bbox": b.bbox}

@@ -7,6 +7,6 @@ def test_gpt_input_fields():
         captured_at="2026-11-14T05:00:00Z",
         buttons=[{"buttonId": "4", "text": "COFFEE", "type": "tab", "bbox": [0.5, 0.0, 0.7, 0.1], "soldOut": False}],
     )
-    data = build_gpt_input("아메리카노", {"온도": "아이스"}, request)
-    assert data["goal"] == {"menu": "아메리카노", "temperature": "아이스"}
+    data = build_gpt_input("아메리카노", "ICE", request)
+    assert data["goal"] == {"menu": "아메리카노", "temperature": "ICE"}
     assert data["buttons"] == [{"buttonId": "4", "text": "COFFEE", "type": "tab", "bbox": [0.5, 0.0, 0.7, 0.1]}]
